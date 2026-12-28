@@ -41,6 +41,32 @@ jobs:
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=development --quiet
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=production --quiet
 
+  push_scope:
+    needs: validate
+    if: >-
+      github.repository_id == '1033483814' &&
+      ((github.repository_owner_id == '4400092' && github.repository == 'cleopold73/shootflow-infra') ||
+       (github.repository_owner_id == '374459478' && github.repository == 'cleopold73-labs/shootflow-infra')) &&
+      github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
+    timeout-minutes: 3
+    outputs:
+      ecr_only: ${{ steps.scope.outputs.ecr_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whether only ECR needs reconciliation
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 .github/scripts/ecr_only_push.py >> "$GITHUB_OUTPUT"
+
   deploy_ecr:
     permissions:
       contents: read
@@ -118,8 +144,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    needs: validate
+    needs: [validate, push_scope]
     if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      (needs.push_scope.result != 'success' || needs.push_scope.outputs.ecr_only != 'true') &&
       github.repository_id == '1033483814' &&
       ((github.repository_owner_id == '4400092' && github.repository == 'cleopold73/shootflow-infra') ||
        (github.repository_owner_id == '374459478' && github.repository == 'cleopold73-labs/shootflow-infra')) &&

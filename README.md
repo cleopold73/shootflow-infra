@@ -63,7 +63,11 @@ The workflow reconciles the shared ECR stack on a push or manual dispatch from
 current `main`. Reconciliation on every eligible run lets the next run pick up
 ECR changes from a superseded run. A push also deploys development, then waits
 for `cleopold73` (GitHub user ID `4400092`) to approve production in the workflow
-issue. Keep the `production` environment restricted to the `main` branch.
+issue. An ECR source change accompanied only by its allowlisted tests, docs, and
+workflow files skips development and production when both deployments succeeded
+on the exact preceding `main` push. Mixed changes and missing deployment evidence
+use the usual deployment path. Keep the `production` environment restricted to
+the `main` branch.
 
 Before transfer, verify the centralized infrastructure role's approved update
 path and live trust for the branch and production environment in both locations.
