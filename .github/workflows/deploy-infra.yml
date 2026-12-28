@@ -6,19 +6,15 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      image_uri:
-        description: 'Optional ECR image URI override for production'
-        required: false
-        type: string
-      confirmation:
-        description: 'Type "I understand" to confirm production deployment'
-        required: true
-        default: 'I understand'
-        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
 
 permissions:
   contents: read
+
+env:
+  PRODUCTION_APPROVER: cleopold73
 
 jobs:
   validate:
@@ -36,41 +32,34 @@ jobs:
           node-version: '20'
       - run: python -m pip install poetry==1.8.4
       - run: poetry install --no-interaction
-      - name: Validate and synthesize both environments without AWS credentials
+      - name: Validate, test, and synthesize both environments without AWS credentials
         run: |
           set -euo pipefail
           poetry run python -m compileall -q app.py shootflow_infra
+          poetry run python -m pytest -q
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=development --quiet
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=production --quiet
-
-  changes:
-    needs: validate
-    if: github.repository == 'cleopold73/shootflow-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
-    outputs:
-      ecr: ${{ steps.filter.outputs.ecr }}
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v3
-    - name: Detect changes
-      id: filter
-      uses: dorny/paths-filter@v3
-      with:
-        filters: |
-          ecr:
-            - 'shootflow_infra/ecr_stack.py'
-            - 'app.py'
 
   deploy_ecr:
     permissions:
       contents: read
       id-token: write
-    needs: changes
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.ecr == 'true'
+    needs: validate
+    if: >-
+      github.repository_id == '1033483814' &&
+      ((github.repository_owner_id == '4400092' && github.repository == 'cleopold73/shootflow-infra') ||
+       (github.repository_owner_id == '374459478' && github.repository == 'cleopold73-labs/shootflow-infra')) &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
     steps:
     - name: Checkout repository
       uses: actions/checkout@v3
+
+    - name: Verify the current main commit
+      run: bash .github/scripts/check-current-main.sh
+      env:
+        GH_TOKEN: ${{ github.token }}
 
     - name: Configure AWS credentials via OIDC
       uses: aws-actions/configure-aws-credentials@v2
@@ -114,23 +103,36 @@ jobs:
 
     - name: Deploy ECR stack
       run: |
+        set -euo pipefail
         VENV_PATH=$(poetry env info --path)
         source "$VENV_PATH/bin/activate"
+        bash .github/scripts/check-current-main.sh
+        unset GH_TOKEN
         cdk deploy --require-approval never ShootflowEcrStack
       env:
         AWS_DEFAULT_REGION: us-east-1
+        GH_TOKEN: ${{ github.token }}
 
   deploy_dev:
     permissions:
       contents: read
       id-token: write
     needs: validate
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository_id == '1033483814' &&
+      ((github.repository_owner_id == '4400092' && github.repository == 'cleopold73/shootflow-infra') ||
+       (github.repository_owner_id == '374459478' && github.repository == 'cleopold73-labs/shootflow-infra')) &&
+      github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v3
+
+    - name: Verify the current main commit
+      run: bash .github/scripts/check-current-main.sh
+      env:
+        GH_TOKEN: ${{ github.token }}
 
     - name: Configure AWS credentials via OIDC
       uses: aws-actions/configure-aws-credentials@v2
@@ -168,47 +170,61 @@ jobs:
       run: |
         VENV_PATH=$(poetry env info --path)
         source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk synth ShootflowInfraStack-development -c env=development $IMAGE_ARG
+        cdk synth ShootflowInfraStack-development -c env=development
       env:
         AWS_DEFAULT_REGION: us-east-1
 
     - name: Deploy Infrastructure (development)
       run: |
+        set -euo pipefail
         VENV_PATH=$(poetry env info --path)
         source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk deploy --require-approval never ShootflowInfraStack-development -c env=development $IMAGE_ARG
+        bash .github/scripts/check-current-main.sh
+        unset GH_TOKEN
+        cdk deploy --require-approval never ShootflowInfraStack-development -c env=development
       env:
         AWS_DEFAULT_REGION: us-east-1
+        GH_TOKEN: ${{ github.token }}
 
 
   approve_production:
     needs: [deploy_dev]
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
     timeout-minutes: 6
     permissions:
       issues: write
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the current main commit and approver identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/check-current-main.sh
+          test "$(gh api "users/${PRODUCTION_APPROVER}" --jq '.id')" = 4400092
       - name: Wait for manual approval to deploy to production
         uses: trstringer/manual-approval@v1
+        timeout-minutes: 5
         with:
           secret: ${{ secrets.GITHUB_TOKEN }}
-          approvers: ${{ github.repository_owner }}
+          approvers: ${{ env.PRODUCTION_APPROVER }}
           minimum-approvals: 1
           issue-title: "Approve production deployment"
           issue-body: "Approve to proceed with production deployment for commit ${{ github.sha }}."
           exclude-workflow-initiator: false
-          timeout-minutes: 5
+      - name: Confirm the approver identity after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "users/${PRODUCTION_APPROVER}" --jq '.id')" = 4400092
 
   deploy_production:
     permissions:
       contents: read
       id-token: write
     needs: [approve_production]
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
     environment:
       name: production
@@ -216,6 +232,11 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v3
+
+    - name: Verify the current main commit
+      run: bash .github/scripts/check-current-main.sh
+      env:
+        GH_TOKEN: ${{ github.token }}
 
     - name: Configure AWS credentials via OIDC
       uses: aws-actions/configure-aws-credentials@v2
@@ -253,16 +274,18 @@ jobs:
       run: |
         VENV_PATH=$(poetry env info --path)
         source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk synth ShootflowInfraStack-production -c env=production $IMAGE_ARG
+        cdk synth ShootflowInfraStack-production -c env=production
       env:
         AWS_DEFAULT_REGION: us-east-1
 
     - name: Deploy Infrastructure (production)
       run: |
+        set -euo pipefail
         VENV_PATH=$(poetry env info --path)
         source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk deploy --require-approval never ShootflowInfraStack-production -c env=production $IMAGE_ARG
+        bash .github/scripts/check-current-main.sh
+        unset GH_TOKEN
+        cdk deploy --require-approval never ShootflowInfraStack-production -c env=production
       env:
         AWS_DEFAULT_REGION: us-east-1
+        GH_TOKEN: ${{ github.token }}

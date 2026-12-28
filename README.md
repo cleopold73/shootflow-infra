@@ -51,8 +51,25 @@ command.
 
  * `cdk ls`          list all stacks in the app
  * `cdk synth`       emits the synthesized CloudFormation template
- * `cdk deploy`      deploy this stack to your default AWS account/region
  * `cdk diff`        compare deployed stack with current state
  * `cdk docs`        open CDK documentation
 
 Enjoy!
+
+## Deployment and repository transfer
+
+Deploy through reviewed pull requests and the `Deploy Infrastructure` workflow.
+The workflow reconciles the shared ECR stack on a push or manual dispatch from
+current `main`. Reconciliation on every eligible run lets the next run pick up
+ECR changes from a superseded run. A push also deploys development, then waits
+for `cleopold73` (GitHub user ID `4400092`) to approve production in the workflow
+issue. Keep the `production` environment restricted to the `main` branch.
+
+Before transfer, verify the centralized infrastructure role's approved update
+path and live trust for the branch and production environment in both locations.
+Deploy the ECR trust through this repository's workflow and verify its live
+policy before moving services. Freeze publishing during the transfers and verify
+the production approval, ECR publish, and image digest PR through the new owner.
+After those checks pass, remove the personal-owner workflow identities and ECR
+trust subject through reviewed changes. Before any reverse transfer, verify the
+OIDC subject GitHub will issue and stage the exact rollback trust if it differs.

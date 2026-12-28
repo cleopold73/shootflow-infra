@@ -26,8 +26,14 @@ class ShootflowEcrStack(Stack):
             assumed_by=iam.FederatedPrincipal(
                 f"arn:aws:iam::{account_id}:oidc-provider/token.actions.githubusercontent.com",
                 {
-                    "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-                    "StringLike": {"token.actions.githubusercontent.com:sub": "repo:cleopold73/shootflow*:*"},
+                    "StringEquals": {
+                        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                        "token.actions.githubusercontent.com:sub": [
+                            # Remove the personal-owner subject after verified cutover.
+                            "repo:cleopold73/shootflow-services:ref:refs/heads/main",
+                            "repo:cleopold73-labs@374459478/shootflow-services@1033483821:ref:refs/heads/main",
+                        ],
+                    },
                 },
                 "sts:AssumeRoleWithWebIdentity",
             ),
