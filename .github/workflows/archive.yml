@@ -1,0 +1,39 @@
+name: Validate Shootflow archive
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: >-
+      github.repository_id == '1033483814' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check archive contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s README.md
+          shopt -s nullglob dotglob
+          workflows=(.github/workflows/*)
+          if [[ ${#workflows[@]} -ne 1 || ${workflows[0]} != .github/workflows/archive.yml ]]; then
+            echo "Expected only the archive verification workflow"
+            exit 1
+          fi
+          for path in app.py cdk.json cdk.context.json pyproject.toml poetry.lock .python-version retire.py retirement shootflow_infra stack-pins.json tests; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              echo "Retired infrastructure path is present: $path"
+              exit 1
+            fi
+          done
