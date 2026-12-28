@@ -83,8 +83,11 @@ def actions(before, monkeypatch):
 
     def fake_gh(command, **kwargs):
         if command[:2] == ["gh", "api"]:
+            endpoint = command[2]
+            if endpoint not in api:
+                pytest.fail(f"Unexpected GitHub Actions lookup: {endpoint}")
             current.setdefault("head_sha", git("rev-parse", "HEAD"))
-            response = api[command[2]]
+            response = api[endpoint]
             if isinstance(response, Exception):
                 raise response
             return json.dumps(response).encode()
