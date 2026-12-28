@@ -1,4 +1,4 @@
-name: Deploy Infrastructure
+name: Retire Shootflow stacks
 
 on:
   pull_request:
@@ -7,14 +7,21 @@ on:
       - main
   workflow_dispatch:
     inputs:
-      image_uri:
-        description: 'Optional ECR image URI override for production'
-        required: false
+      target:
+        description: One reviewed stack to delete
+        required: true
+        type: choice
+        options:
+          - development
+          - production
+          - ecr
+      approved_sha:
+        description: Independently reviewed merge on main (full SHA)
+        required: true
         type: string
       confirmation:
-        description: 'Type "I understand" to confirm production deployment'
+        description: Type DELETE <target> WITHOUT BACKUP using the selected target
         required: true
-        default: 'I understand'
         type: string
 
 permissions:
@@ -39,230 +46,66 @@ jobs:
       - name: Validate and synthesize both environments without AWS credentials
         run: |
           set -euo pipefail
+          poetry run python -m pytest -q
           poetry run python -m compileall -q app.py shootflow_infra
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=development --quiet
           poetry run npx --yes aws-cdk@2.1024.0 synth --all -c env=production --quiet
-
-  changes:
+  retire:
     needs: validate
-    if: github.repository == 'cleopold73/shootflow-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
-    outputs:
-      ecr: ${{ steps.filter.outputs.ecr }}
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v3
-    - name: Detect changes
-      id: filter
-      uses: dorny/paths-filter@v3
-      with:
-        filters: |
-          ecr:
-            - 'shootflow_infra/ecr_stack.py'
-            - 'app.py'
-
-  deploy_ecr:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cleopold73/shootflow-infra' &&
+      github.repository_id == '1033483814' && github.repository_owner_id == '4400092' &&
+      github.actor_id == '4400092' && github.actor == 'cleopold73' &&
+      github.triggering_actor == 'cleopold73' && github.run_attempt == '1' &&
+      github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha &&
+      inputs.confirmation == format('DELETE {0} WITHOUT BACKUP', inputs.target)
+    environment: production
+    concurrency:
+      group: retire-shootflow-stacks
+      cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
-    needs: changes
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.ecr == 'true'
     runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
+    timeout-minutes: 55
+    env:
+      TARGET: ${{ inputs.target }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v3
-
-    - name: Configure AWS credentials via OIDC
-      uses: aws-actions/configure-aws-credentials@v2
-      with:
-        role-to-assume: arn:aws:iam::477763023369:role/ShootflowOIDCRole
-        aws-region: us-east-1
-
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-
-    - name: Install pipx
-      run: |
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-    - name: Install Poetry
-      run: |
-        pipx install poetry==1.8.4
-
-    - name: Install dependencies
-      run: poetry install
-
-    - name: Set up Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '20'
-
-    - name: Install AWS CDK CLI
-      run: npm install -g aws-cdk@2.1024.0
-
-    - name: Synthesize ECR stack
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        cdk synth ShootflowEcrStack
-      env:
-        AWS_DEFAULT_REGION: us-east-1
-
-    - name: Deploy ECR stack
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        cdk deploy --require-approval never ShootflowEcrStack
-      env:
-        AWS_DEFAULT_REGION: us-east-1
-
-  deploy_dev:
-    permissions:
-      contents: read
-      id-token: write
-    needs: validate
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v3
-
-    - name: Configure AWS credentials via OIDC
-      uses: aws-actions/configure-aws-credentials@v2
-      with:
-        role-to-assume: arn:aws:iam::477763023369:role/ShootflowOIDCRole
-        aws-region: us-east-1
-
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-
-    - name: Install pipx
-      run: |
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-    - name: Install Poetry
-      run: |
-        pipx install poetry==1.8.4
-
-    - name: Install dependencies
-      run: poetry install
-
-    - name: Set up Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '20'
-
-    - name: Install AWS CDK CLI
-      run: npm install -g aws-cdk@2.1024.0
-
-    - name: Synthesize CDK stack (development)
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk synth ShootflowInfraStack-development -c env=development $IMAGE_ARG
-      env:
-        AWS_DEFAULT_REGION: us-east-1
-
-    - name: Deploy Infrastructure (development)
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk deploy --require-approval never ShootflowInfraStack-development -c env=development $IMAGE_ARG
-      env:
-        AWS_DEFAULT_REGION: us-east-1
-
-
-  approve_production:
-    needs: [deploy_dev]
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
-    timeout-minutes: 6
-    permissions:
-      issues: write
-      contents: read
-    steps:
-      - name: Wait for manual approval to deploy to production
-        uses: trstringer/manual-approval@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          secret: ${{ secrets.GITHUB_TOKEN }}
-          approvers: ${{ github.repository_owner }}
-          minimum-approvals: 1
-          issue-title: "Approve production deployment"
-          issue-body: "Approve to proceed with production deployment for commit ${{ github.sha }}."
-          exclude-workflow-initiator: false
-          timeout-minutes: 5
-
-  deploy_production:
-    permissions:
-      contents: read
-      id-token: write
-    needs: [approve_production]
-    if: github.repository == 'cleopold73/shootflow-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, leia, ubuntu-24.04, disposable, ci]
-    environment:
-      name: production
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v3
-
-    - name: Configure AWS credentials via OIDC
-      uses: aws-actions/configure-aws-credentials@v2
-      with:
-        role-to-assume: arn:aws:iam::477763023369:role/ShootflowOIDCRole
-        aws-region: us-east-1
-
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-
-    - name: Install pipx
-      run: |
-        python3 -m pip install --user pipx
-        python3 -m pipx ensurepath
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-    - name: Install Poetry
-      run: |
-        pipx install poetry==1.8.4
-
-    - name: Install dependencies
-      run: poetry install
-
-    - name: Set up Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '20'
-
-    - name: Install AWS CDK CLI
-      run: npm install -g aws-cdk@2.1024.0
-
-    - name: Synthesize CDK stack (production)
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk synth ShootflowInfraStack-production -c env=production $IMAGE_ARG
-      env:
-        AWS_DEFAULT_REGION: us-east-1
-
-    - name: Deploy Infrastructure (production)
-      run: |
-        VENV_PATH=$(poetry env info --path)
-        source "$VENV_PATH/bin/activate"
-        if [ -n "${IMAGE_URI}" ]; then IMAGE_ARG="-c imageUri=${IMAGE_URI}"; else IMAGE_ARG=""; fi
-        cdk deploy --require-approval never ShootflowInfraStack-production -c env=production $IMAGE_ARG
-      env:
-        AWS_DEFAULT_REGION: us-east-1
+          persist-credentials: false
+      - name: Check the reviewed merge and successful main validation
+        id: verify
+        run: /usr/bin/python3 retire.py verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c
+        with:
+          role-to-assume: arn:aws:iam::477763023369:role/ShootflowOIDCRole
+          aws-region: us-east-1
+          allowed-account-ids: '477763023369'
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole",
+            "Resource":"arn:aws:iam::477763023369:role/cdk-hnb659fds-deploy-role-477763023369-us-east-1"}]}
+      - uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c
+        with:
+          role-to-assume: arn:aws:iam::477763023369:role/cdk-hnb659fds-deploy-role-477763023369-us-east-1
+          role-chaining: true
+          role-skip-session-tagging: true
+          aws-region: us-east-1
+          allowed-account-ids: '477763023369'
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":["cloudformation:DescribeStacks","cloudformation:GetTemplate",
+              "cloudformation:DescribeStackEvents"],"Resource":${{ steps.verify.outputs.stack_ids }}},
+              {"Effect":"Allow","Action":"cloudformation:DeleteStack","Resource":"${{ steps.verify.outputs.target_id }}"}
+            ]}
+      - name: Recheck main, retire one stack and verify its retention events
+        run: /usr/bin/python3 retire.py delete
+        env:
+          GH_TOKEN: ${{ github.token }}
