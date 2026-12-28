@@ -47,23 +47,40 @@ def github_get(path):
     )
 
 
-def previous_push_deployed(repository, before):
-    workflow = f"repos/{repository}/actions/workflows/deploy-infra.yml"
-    runs = github_get(
-        f"{workflow}/runs?branch=main&event=push&status=success&head_sha={before}&per_page=1"
-    )["workflow_runs"]
-    if not runs:
+def previous_push_deployed(repository, before, after, run_id, run_attempt):
+    if run_attempt != 1:
         return False
-    run = runs[0]
-    if (run["head_sha"], run["head_branch"], run["event"], run["conclusion"]) != (
-        before,
-        "main",
-        "push",
-        "success",
+    workflow = f"repos/{repository}/actions/workflows/deploy-infra.yml"
+    # Keep all events in the first page so PR and dispatch runs can account for gaps.
+    runs = sorted(
+        github_get(f"{workflow}/runs?per_page=30")["workflow_runs"],
+        key=lambda run: run["run_number"],
+        reverse=True,
+    )
+    main_pushes = [
+        index
+        for index, run in enumerate(runs)
+        if run["head_branch"] == "main" and run["event"] == "push"
+    ]
+    if len(main_pushes) < 2:
+        return False
+    current_index, previous_index = main_pushes[:2]
+    current, prior = runs[current_index], runs[previous_index]
+    if (current["id"], current["head_sha"], current["run_attempt"]) != (
+        run_id,
+        after,
+        1,
     ):
         return False
+    if any(
+        run["run_number"] != current["run_number"] - offset
+        for offset, run in enumerate(runs[current_index : previous_index + 1])
+    ):
+        return False
+    if (prior["head_sha"], prior["conclusion"]) != (before, "success"):
+        return False
     attempt = (
-        f"repos/{repository}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
+        f"repos/{repository}/actions/runs/{prior['id']}/attempts/{prior['run_attempt']}"
     )
     jobs = github_get(f"{attempt}/jobs?per_page=100")["jobs"]
     # Preserve the application rollout when this push supersedes its predecessor.
@@ -72,10 +89,10 @@ def previous_push_deployed(repository, before):
     }
 
 
-def ecr_only_push(repository, before, after):
+def ecr_only_push(repository, before, after, run_id, run_attempt):
     try:
         return ecr_changes_only(before, after) and previous_push_deployed(
-            repository, before
+            repository, before, after, run_id, run_attempt
         )
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return False
@@ -86,5 +103,7 @@ if __name__ == "__main__":
         os.environ["GITHUB_REPOSITORY"],
         os.getenv("PUSH_BEFORE", ""),
         os.environ["GITHUB_SHA"],
+        int(os.environ["GITHUB_RUN_ID"]),
+        int(os.environ["GITHUB_RUN_ATTEMPT"]),
     )
     print(f"ecr_only={str(result).lower()}")
