@@ -1,0 +1,40 @@
+{
+  "account": "477763023369",
+  "region": "us-east-1",
+  "stacksSha256": "f21eafc8bf3ad6f3dd7a4d0c297e34504ae101f2d4d3936e4674a19a107e669e",
+  "buckets": {
+    "development": {
+      "name": "shootflowupload-development",
+      "objects": 12,
+      "bytes": 128215888,
+      "contentsSha256": "94f27d5be74b754764c0e92a1d3b89e9b9632e6c793665e6169a846c014649ad",
+      "incomplete": 2,
+      "incompleteSha256": "bf446ec3dc52fc6b06581347330357a5b1472593c915a6aa6954bd9453bbe6e5"
+    },
+    "production": {
+      "name": "shootflowupload-production",
+      "objects": 48,
+      "bytes": 664974453,
+      "contentsSha256": "eee77f38d393bc35e7d490a4c3ef81cc0349e80963d87c855271c3b70740fd5b",
+      "incomplete": 0,
+      "incompleteSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  },
+  "ecr": {
+    "name": "shootflow-ecr-repo",
+    "count": 15,
+    "created": "2025-08-24 15:29:52.792000+00:00",
+    "inventorySha256": "4a685a088948336e08487d34af2cd3b980090df74fa4073304cc5faece22f4f2"
+  },
+  "logGroups": {
+    "count": 35,
+    "namesAndCreationTimesSha256": "87862f95b0b17b5024bb4bc18a62fe7c48109ee75a92d4a7119e0de713468a24"
+  },
+  "identityPinsSha256": "7a412839e96509b60c85ad2561cdbb3c7378c85f43684af0f48a9063e5525440",
+  "identities": [
+    "ShootflowInfraStack-BucketNotificationsHandler050a-ZjtRibMuArtd",
+    "ShootflowInfraStack-BucketNotificationsHandler050a0-NcVYmjJS1S6r",
+    "ShootflowOIDCRole",
+    "shootflow-ci (user and dedicated customer policy)"
+  ]
+}

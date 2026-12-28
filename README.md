@@ -1,58 +1,40 @@
+# Retire Shootflow infrastructure
 
-# Welcome to your CDK Python project!
+This repository is retiring three CloudFormation stacks in account `477763023369`,
+region `us-east-1`. Pull requests and pushes to main only test and synthesize.
+Never redeploy the CDK application or rerun an old deployment workflow.
 
-This is a blank project for CDK development with Python.
+## Operator procedure
 
-The `cdk.json` file tells the CDK Toolkit how to execute your app.
+1. Complete independent review and merge the retirement PR. Wait for the main
+   push to pass validation. Confirm all other deployment and image publishing
+   paths are idle, writers have stopped and incomplete development multipart
+   uploads have been cleared. Check the production environment allows only main.
+2. As the repository owner, manually run **Retire Shootflow stacks** on main.
+   Supply the reviewed full merge SHA and the exact confirmation shown below.
+   This authorizes permanent data loss without a backup.
+3. Run one row at a time. Wait for success, inspect deletion events and verify
+   the retained resources before authorizing the next row.
 
-This project is set up like a standard Python project.  The initialization
-process also creates a virtualenv within this project, stored under the `.venv`
-directory.  To create the virtualenv it assumes that there is a `python3`
-(or `python` for Windows) executable in your path with access to the `venv`
-package. If for any reason the automatic creation of the virtualenv fails,
-you can create the virtualenv manually.
+| Target | Confirmation | Effect |
+| --- | --- | --- |
+| development | `DELETE development WITHOUT BACKUP` | Deletes the application, DynamoDB table, uploads and bucket. Retains four log groups. |
+| production | `DELETE production WITHOUT BACKUP` | Deletes the application and DynamoDB table. Retains the bucket with uploads and four log groups. |
+| ecr | `DELETE ecr WITHOUT BACKUP` | Removes the ECR stack and its publishing role. Retains the repository and images. |
 
-To manually create a virtualenv on MacOS and Linux:
+The job checks merge provenance and main validation again immediately before
+deletion. It uses the existing Shootflow OIDC and regional CDK deployment roles
+with temporary session limits. CloudFormation keeps its existing execution role.
+The job checks each selected stack against the original template, identity and
+timestamps in `stack-pins.json` and verifies prior deletions by stack ARN and
+retention events. It never forces a delete or changes termination protection.
 
-```
-$ python3 -m venv .venv
-```
-
-After the init process completes and the virtualenv is created, you can use the following
-step to activate your virtualenv.
-
-```
-$ source .venv/bin/activate
-```
-
-If you are a Windows platform, you would activate the virtualenv like this:
-
-```
-% .venv\Scripts\activate.bat
-```
-
-Once the virtualenv is activated, you can install the required dependencies.
-
-```
-$ pip install -r requirements.txt
-```
-
-At this point you can now synthesize the CloudFormation template for this code.
-
-```
-$ cdk synth
-```
-
-To add additional dependencies, for example other CDK libraries, just add
-them to your `setup.py` file and rerun the `pip install -r requirements.txt`
-command.
-
-## Useful commands
-
- * `cdk ls`          list all stacks in the app
- * `cdk synth`       emits the synthesized CloudFormation template
- * `cdk deploy`      deploy this stack to your default AWS account/region
- * `cdk diff`        compare deployed stack with current state
- * `cdk docs`        open CDK documentation
-
-Enjoy!
+If a run fails or times out, inspect the exact stack ARN and events before doing
+anything else. A deletion may still be running. Never rerun a job or bypass a
+failed check. Resolve any changed state through a separately reviewed PR.
+The CDK sources remain only for comparison during partial-deletion recovery.
+Remove them and this temporary workflow once all three deletions and the
+separate cleanup of retained and orphaned Shootflow resources are verified.
+Follow [the residual cleanup procedure](retirement/Residuals.md) for the
+[separate inventory](retirement/cleanup.json). Preserve shared IAM resources,
+CDK bootstrap resources and external secrets.
